@@ -1,0 +1,170 @@
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SHOPPING } from "./data.js";
+
+const LS_KEY = "appdieta.v1";
+const listeners = new Set();
+
+const defaultShopping = () =>
+  SHOPPING.flatMap((g, gi) =>
+    g.items.map((name, i) => ({ id: `base-${gi}-${i}`, name, cat: g.cat, checked: false, custom: false, pos: gi * 100 + i }))
+  );
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_KEY));
+    if (s && s.meals) return { outbox: [], water: {}, ...s };
+  } catch (e) {}
+  return { profile: null, meals: {}, water: {}, shopping: defaultShopping(), outbox: [] };
+}
+
+export const state = load();
+
+function persist() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
+  listeners.forEach((fn) => fn());
+}
+
+export function onChange(fn) { listeners.add(fn); }
+
+// ---------- Supabase (facoltativo) ----------
+export const cloud = { enabled: !!(SUPABASE_URL && SUPABASE_ANON_KEY), client: null, user: null, status: "local" };
+
+export async function initCloud() {
+  if (!cloud.enabled) return;
+  try {
+    const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+    cloud.client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true } });
+    const { data } = await cloud.client.auth.getSession();
+    cloud.user = data.session?.user || null;
+    cloud.status = cloud.user ? "online" : "login";
+    if (cloud.user) await sync();
+  } catch (e) {
+    cloud.status = "offline";
+  }
+  persist();
+}
+
+export async function login(email, password) {
+  const { data, error } = await cloud.client.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  cloud.user = data.user;
+  cloud.status = "online";
+  await sync();
+  persist();
+}
+
+export async function logout() {
+  await cloud.client?.auth.signOut();
+  cloud.user = null;
+  cloud.status = "login";
+  persist();
+}
+
+function queue(table, row) {
+  state.outbox = state.outbox.filter((o) => !(o.table === table && o.row.id === row.id));
+  state.outbox.push({ table, row });
+}
+
+async function flush() {
+  if (!cloud.user || !state.outbox.length) return;
+  const pending = [...state.outbox];
+  for (const item of pending) {
+    const op = item.del
+      ? cloud.client.from(item.table).delete().eq("id", item.row.id)
+      : cloud.client.from(item.table).upsert(item.row);
+    const { error } = await op;
+    if (error) throw error;
+    state.outbox = state.outbox.filter((o) => o !== item);
+  }
+}
+
+export async function sync() {
+  if (!cloud.user) return;
+  try {
+    await flush();
+    const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 90).toISOString().slice(0, 10);
+    const [m, w, s] = await Promise.all([
+      cloud.client.from("meals").select("*").gte("day", since),
+      cloud.client.from("water").select("*").gte("day", since),
+      cloud.client.from("shopping").select("*"),
+    ]);
+    if (m.error || w.error || s.error) throw m.error || w.error || s.error;
+    const meals = {};
+    m.data.forEach((r) => (meals[r.id] = { status: r.status, note: r.note || "" }));
+    state.meals = meals;
+    const water = {};
+    w.data.forEach((r) => (water[r.id] = r.glasses));
+    state.water = water;
+    if (s.data.length) {
+      state.shopping = s.data.map((r) => ({ id: r.id, name: r.name, cat: r.cat, checked: r.checked, custom: r.custom, pos: r.pos }));
+    } else {
+      state.shopping.forEach((it) => queue("shopping", it));
+      await flush();
+    }
+    cloud.status = "online";
+  } catch (e) {
+    cloud.status = "offline";
+  }
+  persist();
+}
+
+function push(table, row, del = false) {
+  if (!cloud.enabled) return;
+  queue(table, row);
+  if (del) state.outbox[state.outbox.length - 1].del = true;
+  flush().then(() => { cloud.status = "online"; persist(); }).catch(() => { cloud.status = "offline"; persist(); });
+}
+
+// ---------- Azioni ----------
+export const mealKey = (day, person, meal) => `${day}|${person}|${meal}`;
+
+export function setProfile(p) { state.profile = p; persist(); }
+
+export function setMeal(day, person, meal, status, note) {
+  const id = mealKey(day, person, meal);
+  const cur = state.meals[id];
+  if (cur && cur.status === status && note === undefined) {
+    delete state.meals[id];
+    push("meals", { id }, true);
+  } else {
+    state.meals[id] = { status, note: note ?? cur?.note ?? "" };
+    push("meals", { id, person, day, meal, status, note: state.meals[id].note });
+  }
+  persist();
+}
+
+export function addWater(day, person, delta) {
+  const id = `${day}|${person}`;
+  const n = Math.max(0, Math.min(12, (state.water[id] || 0) + delta));
+  state.water[id] = n;
+  push("water", { id, person, day, glasses: n });
+  persist();
+}
+
+export function toggleItem(id) {
+  const it = state.shopping.find((x) => x.id === id);
+  if (!it) return;
+  it.checked = !it.checked;
+  push("shopping", { ...it });
+  persist();
+}
+
+export function addItem(name, cat) {
+  const it = { id: `c-${Date.now().toString(36)}`, name, cat, checked: false, custom: true, pos: 9999 };
+  state.shopping.push(it);
+  push("shopping", it);
+  persist();
+}
+
+export function removeItem(id) {
+  state.shopping = state.shopping.filter((x) => x.id !== id);
+  push("shopping", { id }, true);
+  persist();
+}
+
+export function resetShopping() {
+  state.shopping.forEach((it) => {
+    if (it.checked) { it.checked = false; push("shopping", { ...it }); }
+  });
+  persist();
+}
