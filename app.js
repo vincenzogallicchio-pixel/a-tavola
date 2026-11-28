@@ -91,14 +91,44 @@ function weekStats(person) {
 }
 
 // ---------- mensa di Rebecca ----------
-const mensaFilled = MENSA.weeks.some((w) => w.length);
+// Capisce dal nome del piatto che tipo di secondo è. L'ordine conta: "polpette di merluzzo" è pesce.
+const KIND_RULES = [
+  ["pesce", /merluzz|pesce|tonno|platessa|salmone|nasell|sogliola|orata|spigola|alici|sgombr|seppi|calamar|halibut|bastoncin|gamber|cozze|vongole/i],
+  ["formaggio", /formagg|mozzarell|ricott|stracchin|caciott|scamorz|parmigian|crescenz|provol|spalmabil|grana|feta|caprino/i],
+  ["uova", /\buov|frittat|omelet/i],
+  ["legumi", /ceci|fagiol|lenticch|pisell|legum|hummus|fave|cicerchi/i],
+  ["pizza", /\bpizz(a|e|etta|ette)\b/i],
+  ["carne", /pollo|tacchin|manzo|vitell|maial|carne|hamburger|burger|polpett|arrost|scaloppin|cotolet|spezzatin|ragù|ragu|bocconcin|lonza|salsicc|prosciutt|bresaol|affettat|wurstel|coniglio|agnello/i],
+];
+function kindOf(text) {
+  for (const [k, re] of KIND_RULES) if (re.test(text || "")) return k;
+  return null;
+}
+const mensaStatic = MENSA.weeks.some((w) => w.length);
+const mensaFilled = S.mensaLive || mensaStatic;
+const KIND_LABEL = { carne: "carne", pesce: "pesce", legumi: "legumi", uova: "uova", formaggio: "formaggio", pizza: "pizza" };
 function mensaFor(d) {
   const wd = d.getDay();
   if (wd < 1 || wd > 5) return null;
+  if (S.mensaLive) {
+    const ds = iso(d);
+    S.fetchMensa(ds);
+    const live = S.state.mensa[ds];
+    if (live?.menu) {
+      const m = live.menu;
+      const piatti = ["Primo", "Secondo", "Contorno"].map((k) => m[k]).filter(Boolean).join(", ");
+      const tipo = kindOf(m.Secondo) || kindOf(m.Primo);
+      // un primo con i legumi (pasta e piselli…) conta anche lui
+      const extra = kindOf(m.Primo) === "legumi" && tipo !== "legumi" ? ["legumi"] : [];
+      return { piatti, tipo, extra, secondo: m.Secondo || "" };
+    }
+    if (live && !live.menu) return { piatti: live.stato === "non_pubblicato" ? "Menù non ancora pubblicato" : "Menù non disponibile", tipo: null, extra: [], missing: true };
+    if (!mensaStatic) return { piatti: "Sto leggendo il menù…", tipo: null, extra: [], missing: true };
+  }
   const weeks = Math.round((mondayOf(d) - fromIso(MENSA.anchor)) / (7 * 864e5));
   const idx = (((MENSA.anchorWeek - 1 + weeks) % 4) + 4) % 4;
   const day = MENSA.weeks[idx]?.[wd - 1];
-  return day && day.piatti ? { ...day, week: idx + 1 } : null;
+  return day && day.piatti ? { ...day, extra: [] } : null;
 }
 function dinnerAdvice(d) {
   const m = mensaFor(d);
@@ -106,10 +136,12 @@ function dinnerAdvice(d) {
   const b = BALANCE[m.tipo];
   if (!b) return { m };
   const plan = WEEK[d.getDay()].cena;
-  const conflict = b.evita.includes(plan.prot);
+  const evita = [...b.evita, ...(m.extra || [])];
+  const conflict = evita.includes(plan.prot);
   let alt = null;
   if (conflict) {
     for (const t of b.pref) {
+      if (evita.includes(t)) continue;
       const opts = ALT_DINNERS.filter((x) => x.prot === t && x.dish !== plan.dish);
       if (opts.length) { alt = opts[d.getDate() % opts.length]; break; }
     }
@@ -126,10 +158,10 @@ function mensaBox(d) {
   let advice = "";
   if (a.b) {
     advice = a.conflict && a.alt
-      ? `<p class="swap">A mensa ha già mangiato ${esc(a.m.tipo)}: stasera scambia ${esc(a.plan.dish.toLowerCase())} con <b>${esc(a.alt.dish.toLowerCase())}</b>.</p>`
+      ? `<p class="swap">A mensa ha già mangiato ${esc(KIND_LABEL[a.m.tipo] || a.m.tipo)}: stasera scambia ${esc(a.plan.dish.toLowerCase())} con <b>${esc(a.alt.dish.toLowerCase())}</b>.</p>`
       : `<p class="fine">La cena di stasera la equilibra bene. In generale oggi per lei meglio ${esc(a.b.consiglia)}.</p>`;
   }
-  return `<div class="mensa"><b>🎒 Rebecca a mensa</b><span>${esc(a.m.piatti)}</span>${advice}</div>`;
+  return `<div class="mensa ${a.m.missing ? "empty" : ""}"><b>🎒 Rebecca a mensa</b><span>${esc(a.m.piatti)}</span>${advice}</div>`;
 }
 
 // ---------- testata ----------
@@ -273,7 +305,7 @@ function viewWeek() {
   const days = days7.map((date) => {
     const d = WEEK[date.getDay()], isT = iso(date) === iso(today());
     const a = dinnerAdvice(date);
-    const mensaRow = a ? `<div class="row"><div class="k">Mensa</div><div class="v">${esc(a.m.piatti)}<small>Rebecca, a scuola</small></div></div>` : "";
+    const mensaRow = a ? `<div class="row"><div class="k">Mensa</div><div class="v">${esc(a.m.piatti)}<small>Rebecca, a scuola${a.m.tipo ? ` · secondo: ${esc(KIND_LABEL[a.m.tipo])}` : ""}</small></div></div>` : "";
     const swap = a?.conflict && a.alt ? `<span class="swapnote">Per equilibrare: ${esc(a.alt.dish.toLowerCase())}</span>` : "";
     return `<section class="card day ${isT ? "today" : ""}">
       <div class="day-name"><b>${d.day} <span class="dnum">${date.getDate()}</span></b>${isT ? `<span class="badge">Oggi</span>` : ""}</div>
@@ -287,7 +319,7 @@ function viewWeek() {
       <div><b>${count("uova")}</b><span>uova</span></div>
       <div><b>${count("libero")}</b><span>pasto libero</span></div>
     </div>
-    ${mensaFilled ? "" : `<section class="card mensa-hint"><b>🎒 Mensa di Rebecca</b><p>Quando inseriamo il menù della scuola, qui vedrai cosa mangia a pranzo e come equilibrare la cena.</p></section>`}
+    ${mensaFilled ? "" : `<section class="card mensa-hint"><b>🎒 Mensa di Rebecca</b><p>Quando colleghiamo il menù della scuola, qui vedrai cosa mangia a pranzo e come equilibrare la cena.</p></section>`}
     ${days}`;
 }
 

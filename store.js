@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, MENSA_URL } from "./config.js";
 import { SHOPPING, EVENTS } from "./data.js";
 
 const LS_KEY = "appdieta.v1";
@@ -20,10 +20,10 @@ function load() {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
     if (s && s.meals) {
       Object.keys(s.meals).forEach((k) => (s.meals[k] = migrateMeal(s.meals[k])));
-      return { outbox: [], water: {}, weights: {}, ...s };
+      return { outbox: [], water: {}, weights: {}, mensa: {}, ...s };
     }
   } catch (e) {}
-  return { profile: null, meals: {}, water: {}, weights: {}, shopping: defaultShopping(), outbox: [] };
+  return { profile: null, meals: {}, water: {}, weights: {}, mensa: {}, shopping: defaultShopping(), outbox: [] };
 }
 
 export const state = load();
@@ -205,4 +205,31 @@ export function resetShopping() {
     if (it.checked) { it.checked = false; push("shopping", { ...it }); }
   });
   persist();
+}
+
+// ---------- Mensa di Rebecca: menù vero dalla bacheca di casa ----------
+// Risposta di menu.php: { data, menu: {Primo, Secondo, Contorno, ...} | null, stato, aggiornato }
+export const mensaLive = !!MENSA_URL;
+const mensaLoading = {};
+export function fetchMensa(day) {
+  if (!MENSA_URL || mensaLoading[day]) return;
+  const cur = state.mensa[day];
+  const age = cur ? Date.now() - cur.t : Infinity;
+  if (cur && (cur.menu ? age < 6 * 3600e3 : age < 15 * 60e3)) return;
+  mensaLoading[day] = true;
+  fetch(`${MENSA_URL}?data=${encodeURIComponent(day)}`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (j && j.data === day) {
+        // non perdere un menù già salvato se ora la fonte non risponde
+        if (j.menu || !cur?.menu) state.mensa[day] = { menu: j.menu || null, stato: j.stato || "", t: Date.now() };
+        else state.mensa[day].t = Date.now();
+        // tieni solo le ultime settimane
+        const keys = Object.keys(state.mensa).sort();
+        keys.slice(0, Math.max(0, keys.length - 40)).forEach((k) => delete state.mensa[k]);
+        persist();
+      }
+    })
+    .catch(() => {})
+    .finally(() => { mensaLoading[day] = false; });
 }
