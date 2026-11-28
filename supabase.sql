@@ -33,8 +33,11 @@ alter table meals enable row level security;
 alter table water enable row level security;
 alter table shopping enable row level security;
 
+drop policy if exists "famiglia meals" on meals;
 create policy "famiglia meals" on meals for all to authenticated using (true) with check (true);
+drop policy if exists "famiglia water" on water;
 create policy "famiglia water" on water for all to authenticated using (true) with check (true);
+drop policy if exists "famiglia shopping" on shopping;
 create policy "famiglia shopping" on shopping for all to authenticated using (true) with check (true);
 
 grant select, insert, update, delete on meals, water, shopping to authenticated;
