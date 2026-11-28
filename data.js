@@ -39,32 +39,32 @@ export const WEEK = [
   {
     day: "Domenica",
     pranzo: { primo: "nessuno", dish: "Pranzo di famiglia", detail: "Dopo il pasto libero: per voi niente primo, solo secondo e tanta verdura", tags: [] },
-    cena: { primo: "patata", dish: "Petto di pollo o tacchino", detail: "Purè al posto del pane, verdura a piacere", tags: ["bianca"] },
+    cena: { primo: "patata", dish: "Petto di pollo o tacchino", detail: "Purè al posto del pane, verdura a piacere", tags: ["bianca"], prot: "carne" },
   },
   {
     day: "Lunedì",
     pranzo: { primo: "pasta", dish: "Pasta al pomodoro e salmone", detail: "Salmone in friggitrice ad aria, zucchine grigliate surgelate", tags: ["pesce"] },
-    cena: { primo: "pane", dish: "Alette di pollo", detail: "In friggitrice ad aria. Carote e pomodorini", tags: ["bianca"] },
+    cena: { primo: "pane", dish: "Alette di pollo", detail: "In friggitrice ad aria. Carote e pomodorini", tags: ["bianca"], prot: "carne" },
   },
   {
     day: "Martedì",
     pranzo: { primo: "pasta", dish: "Pasta con zucchine e pollo", detail: "Petto di pollo alla piastra, insalata in busta", tags: ["bianca"] },
-    cena: { primo: "pane", dish: "Salsicce di pollo e tacchino", detail: "Broccoli surgelati", tags: ["bianca"] },
+    cena: { primo: "pane", dish: "Salsicce di pollo e tacchino", detail: "Broccoli surgelati", tags: ["bianca"], prot: "carne" },
   },
   {
     day: "Mercoledì",
     pranzo: { primo: "pasta", dish: "Pasta con sgombro e pomodorini", detail: "Primo e secondo insieme. Finocchio crudo", tags: ["pesce", "scatola"] },
-    cena: { primo: "pane", dish: "Fettina di pollo o tacchino", detail: "Insalata", tags: ["bianca"] },
+    cena: { primo: "pane", dish: "Fettina di pollo o tacchino", detail: "Insalata", tags: ["bianca"], prot: "carne" },
   },
   {
     day: "Giovedì",
     pranzo: { primo: "legumi", dish: "Pasta e lenticchie, frittata", detail: "Frittata con 2 uova a testa, insalata", tags: ["uova"] },
-    cena: { primo: "pane", dish: "Bastoncini di merluzzo", detail: "Al forno. Piselli surgelati", tags: ["pesce"] },
+    cena: { primo: "pane", dish: "Bastoncini di merluzzo", detail: "Al forno. Piselli surgelati", tags: ["pesce"], prot: "pesce" },
   },
   {
     day: "Venerdì",
     pranzo: { primo: "pasta", dish: "Pasta aglio, olio e pomodorini", detail: "Merluzzo surgelato in friggitrice, broccoli", tags: ["pesce"] },
-    cena: { primo: "pane", dish: "Hamburger", detail: "Pomodori", tags: ["rossa"] },
+    cena: { primo: "pane", dish: "Hamburger", detail: "Pomodori", tags: ["rossa"], prot: "carne" },
   },
   {
     day: "Sabato",
@@ -171,4 +171,58 @@ export const SHOPPING = [
     "Cioccolato fondente 75%+",
     "Brioche, solo per il weekend",
   ]},
+];
+
+// ---------- Calorie: stime indicative, non un conteggio preciso ----------
+// Valori medi di un pasto fatto come da piano. Servono a vedere l'andamento, non a contare al grammo.
+export const KCAL = {
+  vincenzo: { colazione: 350, pranzo: 600, cena: 550 },
+  rosangela: { colazione: 200, pranzo: 500, cena: 450 },
+};
+// Quanto aggiunge, circa, un pasto "un po' fuori"
+export const KCAL_EXTRA = { vincenzo: 250, rosangela: 200 };
+// Pasto libero ed eventi: valore stimato dell'intero pasto
+export const KCAL_FREE = { vincenzo: 1100, rosangela: 900 };
+export const KCAL_EVENT = {
+  "Compleanno": { vincenzo: 300, rosangela: 250, add: true },
+  "Pizza": { vincenzo: 950, rosangela: 800 },
+  "Ospiti": { vincenzo: 400, rosangela: 300, add: true },
+  "Mangiato fuori": { vincenzo: 300, rosangela: 250, add: true },
+  "Sera di corsa": { vincenzo: 0, rosangela: 0, add: true },
+};
+
+// ---------- Mensa di Rebecca ----------
+// Il menù ruota ogni 4 settimane. "anchor" è un lunedì di cui si conosce il numero di settimana nel ciclo.
+// tipo del secondo: "carne" | "pesce" | "legumi" | "uova" | "formaggio" | "pizza"
+export const MENSA = {
+  anchor: "2026-11-23",
+  anchorWeek: 1,
+  weeks: [
+    // settimana 1: [lunedì, martedì, mercoledì, giovedì, venerdì]
+    // esempio di giorno: { piatti: "Pasta al pomodoro, petto di pollo, carote", tipo: "carne" }
+    [],
+    [],
+    [],
+    [],
+  ],
+};
+
+// Se a mensa c'è stato X, a cena meglio evitare X e preferire, in ordine, i tipi di "pref".
+export const BALANCE = {
+  carne: { evita: ["carne"], pref: ["pesce", "uova", "legumi"], consiglia: "pesce, uova o legumi" },
+  pesce: { evita: ["pesce"], pref: ["carne", "uova", "legumi"], consiglia: "carne bianca, uova o legumi" },
+  legumi: { evita: ["legumi"], pref: ["pesce", "carne", "uova"], consiglia: "pesce, carne bianca o uova" },
+  uova: { evita: ["uova"], pref: ["pesce", "carne", "legumi"], consiglia: "pesce, carne bianca o legumi" },
+  formaggio: { evita: ["formaggio"], pref: ["pesce", "carne", "legumi"], consiglia: "pesce, carne bianca o legumi, niente formaggi" },
+  pizza: { evita: ["formaggio"], pref: ["pesce", "carne"], consiglia: "un secondo leggero, pesce o carne bianca, e tanta verdura" },
+};
+
+// Cene veloci per tutta la famiglia, da usare come scambio quando serve equilibrare con la mensa.
+export const ALT_DINNERS = [
+  { dish: "Bastoncini di merluzzo al forno", prot: "pesce" },
+  { dish: "Filetto di platessa o merluzzo al forno", prot: "pesce" },
+  { dish: "Frittata al forno con zucchine", prot: "uova" },
+  { dish: "Pastina con lenticchie, poi verdura", prot: "legumi" },
+  { dish: "Petto di pollo o fettina di tacchino", prot: "carne" },
+  { dish: "Alette di pollo in friggitrice", prot: "carne" },
 ];

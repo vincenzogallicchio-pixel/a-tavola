@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
-import { SHOPPING } from "./data.js";
+import { SHOPPING, EVENTS } from "./data.js";
 
 const LS_KEY = "appdieta.v1";
 const listeners = new Set();
@@ -9,12 +9,21 @@ const defaultShopping = () =>
     g.items.map((name, i) => ({ id: `base-${gi}-${i}`, name, cat: g.cat, checked: false, custom: false, pos: gi * 100 + i }))
   );
 
+// Nella prima versione il tipo di evento stava nella nota: lo sposto nel suo campo.
+function migrateMeal(m) {
+  if (m && m.status === "event" && !m.event && EVENTS.includes(m.note)) return { ...m, event: m.note, note: "" };
+  return m;
+}
+
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
-    if (s && s.meals) return { outbox: [], water: {}, ...s };
+    if (s && s.meals) {
+      Object.keys(s.meals).forEach((k) => (s.meals[k] = migrateMeal(s.meals[k])));
+      return { outbox: [], water: {}, weights: {}, ...s };
+    }
   } catch (e) {}
-  return { profile: null, meals: {}, water: {}, shopping: defaultShopping(), outbox: [] };
+  return { profile: null, meals: {}, water: {}, weights: {}, shopping: defaultShopping(), outbox: [] };
 }
 
 export const state = load();
@@ -60,41 +69,55 @@ export async function logout() {
   persist();
 }
 
-function queue(table, row) {
+function queue(table, row, del = false) {
   state.outbox = state.outbox.filter((o) => !(o.table === table && o.row.id === row.id));
-  state.outbox.push({ table, row });
+  state.outbox.push({ table, row, del });
 }
 
+let flushing = null;
 async function flush() {
   if (!cloud.user || !state.outbox.length) return;
-  const pending = [...state.outbox];
-  for (const item of pending) {
-    const op = item.del
-      ? cloud.client.from(item.table).delete().eq("id", item.row.id)
-      : cloud.client.from(item.table).upsert(item.row);
-    const { error } = await op;
-    if (error) throw error;
-    state.outbox = state.outbox.filter((o) => o !== item);
-  }
+  if (flushing) return flushing;
+  flushing = (async () => {
+    try {
+      for (const item of [...state.outbox]) {
+        const op = item.del
+          ? cloud.client.from(item.table).delete().eq("id", item.row.id)
+          : cloud.client.from(item.table).upsert(item.row);
+        const { error } = await op;
+        if (error) throw error;
+        state.outbox = state.outbox.filter((o) => o !== item);
+      }
+    } finally {
+      flushing = null;
+    }
+  })();
+  return flushing;
 }
 
 export async function sync() {
   if (!cloud.user) return;
   try {
     await flush();
-    const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 90).toISOString().slice(0, 10);
-    const [m, w, s] = await Promise.all([
+    const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 120).toISOString().slice(0, 10);
+    const [m, w, s, k] = await Promise.all([
       cloud.client.from("meals").select("*").gte("day", since),
       cloud.client.from("water").select("*").gte("day", since),
       cloud.client.from("shopping").select("*"),
+      cloud.client.from("weights").select("*"),
     ]);
     if (m.error || w.error || s.error) throw m.error || w.error || s.error;
     const meals = {};
-    m.data.forEach((r) => (meals[r.id] = { status: r.status, note: r.note || "" }));
+    m.data.forEach((r) => (meals[r.id] = migrateMeal({ status: r.status || null, note: r.note || "", event: r.event || "" })));
     state.meals = meals;
     const water = {};
     w.data.forEach((r) => (water[r.id] = r.glasses));
     state.water = water;
+    if (!k.error) {
+      const weights = {};
+      k.data.forEach((r) => (weights[r.id] = { person: r.person, day: r.day, kg: Number(r.kg) }));
+      state.weights = weights;
+    }
     if (s.data.length) {
       state.shopping = s.data.map((r) => ({ id: r.id, name: r.name, cat: r.cat, checked: r.checked, custom: r.custom, pos: r.pos }));
     } else {
@@ -110,9 +133,8 @@ export async function sync() {
 
 function push(table, row, del = false) {
   if (!cloud.enabled) return;
-  queue(table, row);
-  if (del) state.outbox[state.outbox.length - 1].del = true;
-  flush().then(() => { cloud.status = "online"; persist(); }).catch(() => { cloud.status = "offline"; persist(); });
+  queue(table, row, del);
+  flush().then(() => { if (cloud.user) cloud.status = "online"; persist(); }).catch(() => { cloud.status = "offline"; persist(); });
 }
 
 // ---------- Azioni ----------
@@ -120,15 +142,19 @@ export const mealKey = (day, person, meal) => `${day}|${person}|${meal}`;
 
 export function setProfile(p) { state.profile = p; persist(); }
 
-export function setMeal(day, person, meal, status, note) {
+// changes: { status?, note?, event? }. Toccare di nuovo lo stesso stato lo toglie, ma la nota resta.
+export function updateMeal(day, person, meal, changes) {
   const id = mealKey(day, person, meal);
-  const cur = state.meals[id];
-  if (cur && cur.status === status && note === undefined) {
+  const cur = state.meals[id] || { status: null, note: "", event: "" };
+  const next = { ...cur, ...changes };
+  if ("status" in changes && changes.status === cur.status && !("event" in changes)) next.status = null;
+  if (next.status !== "event") next.event = "";
+  if (!next.status && !next.note) {
     delete state.meals[id];
     push("meals", { id }, true);
   } else {
-    state.meals[id] = { status, note: note ?? cur?.note ?? "" };
-    push("meals", { id, person, day, meal, status, note: state.meals[id].note });
+    state.meals[id] = next;
+    push("meals", { id, person, day, meal, status: next.status || "", note: next.note || "", event: next.event || "" });
   }
   persist();
 }
@@ -138,6 +164,18 @@ export function addWater(day, person, delta) {
   const n = Math.max(0, Math.min(12, (state.water[id] || 0) + delta));
   state.water[id] = n;
   push("water", { id, person, day, glasses: n });
+  persist();
+}
+
+export function setWeight(day, person, kg) {
+  const id = `${day}|${person}`;
+  if (!kg) {
+    delete state.weights[id];
+    push("weights", { id }, true);
+  } else {
+    state.weights[id] = { person, day, kg };
+    push("weights", { id, person, day, kg });
+  }
   persist();
 }
 

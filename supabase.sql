@@ -41,3 +41,18 @@ drop policy if exists "famiglia shopping" on shopping;
 create policy "famiglia shopping" on shopping for all to authenticated using (true) with check (true);
 
 grant select, insert, update, delete on meals, water, shopping to authenticated;
+
+-- Aggiornamento: tipo di evento separato dalla nota, e peso.
+alter table meals add column if not exists event text default '';
+
+create table if not exists weights (
+  id text primary key,
+  person text not null,
+  day date not null,
+  kg numeric(5,1) not null,
+  updated_at timestamptz default now()
+);
+alter table weights enable row level security;
+drop policy if exists "famiglia weights" on weights;
+create policy "famiglia weights" on weights for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on weights to authenticated;

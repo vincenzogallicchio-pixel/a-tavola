@@ -1,5 +1,5 @@
 // Tiene l'app disponibile anche senza connessione.
-const CACHE = "atavola-v2";
+const CACHE = "atavola-v3";
 const FILES = ["./", "index.html", "styles.css", "app.js", "store.js", "data.js", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
