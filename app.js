@@ -148,260 +148,244 @@ function dinnerAdvice(d) {
   }
   return { m, b, plan, conflict, alt };
 }
-function mensaBox(d) {
+// ---------- nuova grafica: il piatto della giornata ----------
+const STATUS_LABEL = { ok: "In linea", meh: "Un po' fuori", free: "Pasto libero", event: "Evento" };
+const STATUS_SHORT = { ok: "In linea", meh: "Fuori", free: "Libero", event: "Evento" };
+const STATUS_COLOR = { ok: "var(--olive)", meh: "var(--lemon)", free: "var(--tropea)", event: "var(--sea)" };
+let openMeal = null;
+let tipOpen = 0;
+
+function nextMeal(ds, person) {
+  return MEALS.find((m) => !getMeal(ds, person, m)?.status) || null;
+}
+function arcPath(cx, cy, r, a0, a1) {
+  const p = (a) => [cx + r * Math.cos((a * Math.PI) / 180), cy + r * Math.sin((a * Math.PI) / 180)];
+  const [x0, y0] = p(a0), [x1, y1] = p(a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function plateView(ds, person) {
+  const nxt = nextMeal(ds, person);
+  const slices = MEALS.map((m, i) => {
+    const a0 = -90 + i * 120 + 9, a1 = a0 + 102;
+    const s = getMeal(ds, person, m)?.status;
+    return `<path class="slice ${s || (m === nxt ? "now" : "empty")}" d="${arcPath(134, 134, 108, a0, a1)}"/>`;
+  }).join("");
+  const k = dayKcal(ds, person);
+  const legend = MEALS.map((m) => {
+    const s = getMeal(ds, person, m)?.status;
+    const c = s ? STATUS_COLOR[s] : m === nxt ? "#C3CDBF" : "var(--sunk)";
+    return `<span><i style="background:${c}"></i>${MEAL_LABEL[m]}</span>`;
+  }).join("");
+  return `
+  <div class="plate-wrap">
+    <div class="plate">
+      <svg viewBox="0 0 268 268" aria-hidden="true">
+        <circle class="rim" cx="134" cy="134" r="134"/><circle class="well" cx="134" cy="134" r="84"/>${slices}
+      </svg>
+      <div class="plate-center"><div class="k">${k.n ? nf(k.tot) : "0"}</div><div class="u">kcal stimate${dayOffset === 0 ? " oggi" : ""}</div></div>
+    </div>
+    <div class="legend">${legend}</div>
+  </div>`;
+}
+function weekStrip(person) {
+  const t = iso(today());
+  return `<div class="strip">${weekDays().map((d) => {
+    const ds = iso(d), isT = ds === t, isView = ds === iso(viewDate());
+    const pips = MEALS.map((m) => getMeal(ds, person, m)?.status || "");
+    const off = Math.round((fromIso(ds) - fromIso(t)) / 864e5);
+    return `<button class="d ${isView ? "today" : ""}" ${off <= 0 && off >= -30 ? `data-act="goto" data-off="${off}"` : "disabled"} aria-label="${cap(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric" }))}">${d.toLocaleDateString("it-IT", { weekday: "short" }).slice(0, 3)}<b>${d.getDate()}</b><span class="pips">${pips.map((p) => `<i class="${p}"></i>`).join("")}</span></button>`;
+  }).join("")}</div>`;
+}
+
+function lunchbox(d) {
   const wd = d.getDay();
   if (wd < 1 || wd > 5) return "";
   const a = dinnerAdvice(d);
-  if (!a) {
-    return mensaFilled ? "" : `<div class="mensa empty"><b>🎒 Mensa di Rebecca</b><span>Il menù della scuola non è ancora inserito.</span></div>`;
-  }
-  let advice = "";
+  if (!a) return mensaFilled ? "" : `<div class="lunchbox missing"><div class="who-l"><span>Mensa di Rebecca</span></div><div class="swap">Il menù della scuola non è ancora collegato.</div></div>`;
+  if (a.m.missing) return `<div class="lunchbox missing"><div class="who-l"><span>Rebecca a mensa</span></div><div class="swap">${esc(a.m.piatti)}</div></div>`;
+  const ds = iso(d), choice = S.state.swaps[ds];
+  let body = "";
   if (a.b) {
-    advice = a.conflict && a.alt
-      ? `<p class="swap">A mensa ha già mangiato ${esc(KIND_LABEL[a.m.tipo] || a.m.tipo)}: stasera scambia ${esc(a.plan.dish.toLowerCase())} con <b>${esc(a.alt.dish.toLowerCase())}</b>.</p>`
-      : `<p class="fine">La cena di stasera la equilibra bene. In generale oggi per lei meglio ${esc(a.b.consiglia)}.</p>`;
+    if (a.conflict && a.alt && !choice) {
+      body = `<div class="swap">A pranzo ha già mangiato ${esc(KIND_LABEL[a.m.tipo] || a.m.tipo)}. Stasera meglio <b>${esc(a.alt.dish.toLowerCase())}</b> al posto di ${esc(a.plan.dish.toLowerCase())}.</div>
+        <div class="act"><button data-act="swap" data-v="${esc(a.alt.dish)}">Scambia la cena</button><button class="alt" data-act="swap" data-v="keep">Lascia così</button></div>`;
+    } else if (choice && choice !== "keep") {
+      body = `<div class="swap fine">Cena scambiata, così la giornata di Rebecca è equilibrata. <button class="link" data-act="swap" data-v="">Annulla</button></div>`;
+    } else if (choice === "keep") {
+      body = `<div class="swap">Hai lasciato la cena com'era. <button class="link" data-act="swap" data-v="">Cambia</button></div>`;
+    } else {
+      body = `<div class="swap fine">La cena di stasera la equilibra bene.</div>`;
+    }
   }
-  return `<div class="mensa ${a.m.missing ? "empty" : ""}"><b>🎒 Rebecca a mensa</b><span>${esc(a.m.piatti)}</span>${advice}</div>`;
+  return `<div class="lunchbox"><div class="who-l"><span>Rebecca a mensa</span><span>${esc(KIND_LABEL[a.m.tipo] || "")}</span></div><div class="menu-l">${esc(a.m.piatti)}</div>${body}</div>`;
 }
 
-// ---------- testata ----------
-function header(title, sub, nav = false) {
+function mealView(d, ds, person, meal) {
+  const cur = getMeal(ds, person, meal) || {};
+  const por = PORTIONS[person], w = WEEK[d.getDay()];
+  const nxt = nextMeal(ds, person);
+  const isOpen = editing === meal || (openMeal || nxt) === meal;
+  let title, detail = "", portions = [], list = "";
+  if (meal === "colazione") {
+    const b = BREAKFAST[person];
+    title = b.title;
+    list = b.items;
+  } else {
+    const m = w[meal];
+    const swap = meal === "cena" ? S.state.swaps[ds] : null;
+    title = swap && swap !== "keep" ? swap : m.dish;
+    detail = swap && swap !== "keep" ? "Scelta per equilibrare il pranzo di Rebecca" : m.detail;
+    if (m.primo !== "libero") {
+      const pc = primoChip(m.primo, por);
+      portions = [pc && [pc, true], [`Secondo: ${por.secondo.toLowerCase()}`], ["Verdura"], ["1 frutto"], ["1 cucchiaino d'olio"]].filter(Boolean);
+    }
+  }
+  const kc = mealKcal(person, meal, cur);
+  if (!isOpen) {
+    const sub = cur.status ? `${STATUS_LABEL[cur.status]}${cur.event ? `, ${cur.event.toLowerCase()}` : ""}${kc != null ? `, circa ${nf(kc)} kcal` : ""}` : "Da segnare";
+    return `<button class="meal compact" data-act="open" data-meal="${meal}">
+      <span class="dotbig ${cur.status || ""}">${cur.status ? "✓" : ""}</span>
+      <span class="mid"><b>${MEAL_LABEL[meal]}: ${esc(title)}</b><small>${esc(sub)}${cur.note ? ` – ${esc(cur.note)}` : ""}</small></span>
+      <span class="open">Apri</span>
+    </button>`;
+  }
+  const status = STATUSES.map((s) => `<button class="${s.id} ${cur.status === s.id ? "on" : ""}" data-act="meal" data-meal="${meal}" data-s="${s.id}" aria-pressed="${cur.status === s.id}"><i></i>${STATUS_SHORT[s.id]}</button>`).join("");
+  const events = cur.status === "event" ? `<div class="events">${EVENTS.map((e) => `<button class="${cur.event === e ? "on" : ""}" data-act="event" data-meal="${meal}" data-e="${e}">${e}</button>`).join("")}</div>` : "";
+  let note;
+  if (editing === meal) {
+    note = `<form class="note-edit" data-act="note" data-meal="${meal}"><textarea name="note" rows="3" placeholder="Es. due fette di pizza e un pezzo di torta">${esc(cur.note || "")}</textarea><div class="note-act"><button type="button" class="alt" data-act="note-cancel">Annulla</button><button class="btn" type="submit">Salva</button></div></form>`;
+  } else if (cur.note) {
+    note = `<button class="note filled" data-act="note-edit" data-meal="${meal}"><small>Cosa hai mangiato</small>${esc(cur.note)}</button>`;
+  } else {
+    note = `<button class="note" data-act="note-edit" data-meal="${meal}">Scrivi cosa hai mangiato</button>`;
+  }
+  return `<section class="meal">
+    <div class="row1"><span class="when-m">${MEAL_LABEL[meal]}</span><span class="kc">${kc != null ? `circa ${nf(kc)} kcal` : ""}</span></div>
+    <h3>${esc(title)}</h3>
+    ${detail ? `<p class="det">${esc(detail)}</p>` : ""}
+    ${list ? `<div class="portions">${list.map((t, i) => `<span class="${i === 0 ? "main" : ""}">${esc(t)}</span>`).join("")}</div>` : ""}
+    ${portions.length ? `<div class="portions">${portions.map(([t, main]) => `<span class="${main ? "main" : ""}">${esc(t)}</span>`).join("")}</div>` : ""}
+    ${meal === "cena" ? lunchbox(d) : ""}
+    <div class="choose" role="group" aria-label="Com'è andato il pasto">${status}</div>
+    ${events}
+    ${note}
+  </section>`;
+}
+
+function header(title, sub, opts = {}) {
   const p = S.state.profile;
-  const eyebrow = nav
-    ? `<div class="daynav"><button data-act="day" data-d="-1" aria-label="Giorno prima">‹</button><span>${sub}</span>${dayOffset < 0 ? `<button data-act="day" data-d="1" aria-label="Giorno dopo">›</button>` : ""}</div>`
-    : `<div class="eyebrow">${sub}</div>`;
-  return `
-  <header class="top">
-    <div>
-      ${eyebrow}
-      <h1>${title}</h1>
-    </div>
-    <div class="who" role="group" aria-label="Profilo">
-      ${Object.entries(PEOPLE).map(([id, x]) => `<button data-act="who" data-p="${id}" class="${p === id ? "on" : ""}" aria-label="${x.name}">${x.initial}</button>`).join("")}
-    </div>
-  </header>`;
+  const subHtml = opts.nav
+    ? `<div class="daynav"><button data-act="day" data-d="-1" aria-label="Giorno prima">‹</button><span class="when">${sub}</span>${dayOffset < 0 ? `<button data-act="day" data-d="1" aria-label="Giorno dopo">›</button>` : ""}</div>`
+    : `<div class="when">${sub}</div>`;
+  const who = opts.noWho ? "" : `<div class="who"><button class="v ${p === "vincenzo" ? "on" : ""}" data-act="who" data-p="vincenzo" aria-label="Vincenzo">V</button><button class="r ${p === "rosangela" ? "on" : ""}" data-act="who" data-p="rosangela" aria-label="Rosangela">R</button></div>`;
+  return `<header class="head"><div>${subHtml}<h1 class="title">${title}</h1></div>${who}</header>`;
 }
 
 // ---------- Oggi ----------
 function viewToday() {
   const person = S.state.profile;
-  const P = PEOPLE[person], por = PORTIONS[person];
-  const d = viewDate(), ds = iso(d), w = WEEK[d.getDay()];
-  const isToday = dayOffset === 0;
-  const dateLabel = isToday ? cap(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))
-    : dayOffset === -1 ? "Ieri" : cap(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }));
-
-  const st = weekStats(person);
-  const pct = st.rec ? st.ok / st.rec : 0;
-  const C = 2 * Math.PI * 30;
-  const dots = weekDays().map((x) => {
-    const isT = iso(x) === iso(today());
-    const lab = x.toLocaleDateString("it-IT", { weekday: "narrow" }).toUpperCase();
-    return `<div class="dot ${isT ? "today" : ""}"><i class="${dayClass(iso(x), person)}"></i><span>${lab}</span></div>`;
-  }).join("");
-  const k = dayKcal(ds, person);
-
-  const weekCard = isToday ? `
-  <section class="card week">
-    <div class="ring">
-      <svg viewBox="0 0 72 72"><circle class="track" cx="36" cy="36" r="30"/><circle class="val" cx="36" cy="36" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}"/></svg>
-      <b>${st.rec ? Math.round(pct * 100) + "%" : "–"}</b>
-    </div>
-    <div class="week-text">
-      <h3>Questa settimana</h3>
-      <p>${st.rec ? `${st.ok} ${st.ok === 1 ? "pasto" : "pasti"} su ${st.rec} in linea` : "Segna il primo pasto con un tocco"} · pasto libero ${st.free ? "usato" : "ancora disponibile"}</p>
-      <div class="dots">${dots}</div>
-    </div>
-  </section>` : `<section class="card past"><h3>Stai guardando ${dayOffset === -1 ? "ieri" : esc(dateLabel.toLowerCase())}</h3><p>Puoi ancora segnare i pasti e scrivere cosa hai mangiato.</p><button class="btn ghost" data-act="day" data-d="0">Torna a oggi</button></section>`;
-
-  const kcalCard = `
-  <section class="card kcal-day">
-    <div><h3>Calorie ${isToday ? "di oggi" : "del giorno"}</h3><small>Stima in base a come segni i pasti</small></div>
-    <div class="kcal-num">${k.n ? `≈ ${nf(k.tot)}<span>kcal</span>` : `<span class="muted">–</span>`}</div>
-  </section>`;
-
-  const mealCard = (meal) => {
-    const cur = getMeal(ds, person, meal);
-    let title, detail, chips = [], list = "";
-    if (meal === "colazione") {
-      const b = BREAKFAST[person];
-      title = b.title;
-      list = `<ul class="bfast">${b.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
-    } else {
-      const m = w[meal];
-      title = m.dish; detail = m.detail;
-      if (m.primo === "libero") chips = [{ t: "Goditelo, senza sensi di colpa", s: true }];
-      else {
-        const pc = primoChip(m.primo, por);
-        chips = [{ t: "1 frutto" }, pc && { t: pc, s: true }, { t: `Secondo: ${por.secondo}` }, { t: "Verdura" }, { t: "1 cucchiaino d'olio" }].filter(Boolean);
-      }
-    }
-    const status = STATUSES.map((s) => `
-      <button data-act="meal" data-meal="${meal}" data-s="${s.id}" class="${s.id} ${cur?.status === s.id ? "on" : ""}" aria-pressed="${cur?.status === s.id}">
-        <span class="e">${s.emoji}</span>${s.short}
-      </button>`).join("");
-    const events = cur?.status === "event"
-      ? `<div class="events">${EVENTS.map((e) => `<button data-act="event" data-meal="${meal}" data-e="${e}" class="${cur.event === e ? "on" : ""}">${e}</button>`).join("")}</div>` : "";
-    const kc = mealKcal(person, meal, cur);
-    let note;
-    if (editing === meal) {
-      note = `<form class="note-form" data-act="note" data-meal="${meal}">
-        <textarea name="note" rows="3" placeholder="Cosa hai mangiato davvero? Es. due fette di pizza e un pezzo di torta">${esc(cur?.note)}</textarea>
-        <div class="note-actions"><button type="button" class="link" data-act="note-cancel">Annulla</button><button class="btn" type="submit">Salva</button></div>
-      </form>`;
-    } else if (cur?.note) {
-      note = `<button class="note" data-act="note-edit" data-meal="${meal}"><span class="q">${esc(cur.note)}</span><span class="link">Modifica</span></button>`;
-    } else {
-      note = `<button class="note-add" data-act="note-edit" data-meal="${meal}">✎ Scrivi cosa hai mangiato</button>`;
-    }
-    return `
-    <section class="card meal ${cur?.status ? "is-" + cur.status : ""}">
-      <div class="meal-head">
-        <div class="meal-ico">${MEAL_ICON[meal]}</div>
-        <div class="grow">
-          <div class="meal-label">${MEAL_LABEL[meal]}${kc != null ? `<span class="kc">≈ ${nf(kc)} kcal</span>` : ""}</div>
-          <div class="meal-title">${esc(title)}</div>
-          ${detail ? `<div class="meal-detail">${esc(detail)}</div>` : ""}
-        </div>
-      </div>
-      ${list}
-      ${chips.length ? `<div class="chips">${chips.map((c) => `<span class="chip ${c.s ? "strong" : ""}">${esc(c.t)}</span>`).join("")}</div>` : ""}
-      ${meal === "cena" ? mensaBox(d) : ""}
-      <div class="status">${status}</div>
-      ${events}
-      <div class="note-wrap">${note}</div>
-      <div class="done-bar"></div>
-    </section>`;
-  };
-
+  const d = viewDate(), ds = iso(d), isToday = dayOffset === 0;
+  const dateLabel = dayOffset === -1 ? "Ieri" : cap(d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }));
   const glasses = S.state.water[`${ds}|${person}`] || 0;
-  const glassSvg = (i) => `<button data-act="water" data-i="${i}" aria-label="Bicchiere ${i + 1}"><svg class="glass ${i < glasses ? "full" : ""}" viewBox="0 0 20 26"><path d="M2 2h16l-2.2 20.2a2 2 0 0 1-2 1.8H6.2a2 2 0 0 1-2-1.8L2 2Z"/></svg></button>`;
-  const waterCard = `
-  <section class="card water">
-    <div><h3>Acqua</h3><small>${nf(glasses * 0.25, glasses % 4 ? 2 : 0)} l di 2,5 l</small></div>
-    <div class="glasses">${Array.from({ length: 10 }, (_, i) => glassSvg(i)).join("")}</div>
-  </section>`;
-
+  const drops = Array.from({ length: 10 }, (_, i) => `<button data-act="water" data-i="${i}" class="${i < glasses ? "full" : ""}" aria-label="Bicchiere ${i + 1}"><svg viewBox="0 0 18 26"><path d="M9 1.5C6 6.5 2 11 2 16a7 7 0 0 0 14 0c0-5-4-9.5-7-14.5Z"/></svg></button>`).join("");
+  const w = WEEK[d.getDay()];
   let tip;
   if (w.cena.primo === "libero") tip = TIPS.find((t) => t.id === "mc");
   else if (d.getDay() === 0) tip = TIPS.find((t) => t.id === "compensare");
   else tip = TIPS[d.getDate() % TIPS.length];
-  const tipCard = isToday ? `<section class="card tip"><div class="meal-label">Consiglio di oggi · ${esc(tip.title)}</div><p>${esc(tip.text)}</p></section>` : "";
-
-  return `${header(isToday ? `Ciao ${P.name}` : P.name, dateLabel, true)}${weekCard}${MEALS.map(mealCard).join("")}${kcalCard}${waterCard}${tipCard}`;
+  return `${header(isToday ? `Ciao ${PEOPLE[person].name}` : PEOPLE[person].name, dateLabel, { nav: true })}
+    ${isToday ? "" : `<div class="past"><span>Stai completando ${dayOffset === -1 ? "ieri" : "un giorno passato"}.</span><button data-act="day" data-d="0">Torna a oggi</button></div>`}
+    ${plateView(ds, person)}
+    ${weekStrip(person)}
+    ${MEALS.map((m) => mealView(d, ds, person, m)).join("")}
+    <div class="water"><div><b>${nf(glasses * 0.25, glasses % 4 ? 2 : 0)} l</b><small>di 2,5 litri d'acqua</small></div><div class="drops">${drops}</div></div>
+    ${isToday ? `<div class="tipday"><b>${esc(tip.title)}</b><p>${esc(tip.text)}</p></div>` : ""}`;
 }
 
 // ---------- Settimana ----------
 function viewWeek() {
-  const person = S.state.profile, por = PORTIONS[person];
-  const days7 = weekDays();
+  const por = PORTIONS[S.state.profile];
   const count = (tag) => WEEK.reduce((n, d) => n + ["pranzo", "cena"].filter((m) => d[m].tags.includes(tag)).length, 0);
-  const tagHtml = (tags) => tags.filter((t) => ["pesce", "rossa", "uova", "libero"].includes(t))
-    .map((t) => `<span class="tag ${t}">${t}</span>`).join("");
+  const tag = (tags) => tags.filter((t) => ["pesce", "rossa", "libero"].includes(t)).map((t) => `<span class="tagp ${t}">${t}</span>`).join("");
   const row = (k, m, extra = "") => {
     const pc = primoChip(m.primo, por);
-    return `<div class="row"><div class="k">${k}</div><div class="v">${esc(m.dish)}<span class="tags">${tagHtml(m.tags)}</span><small>${esc(m.detail)}${pc && m.primo !== "nessuno" ? ` · ${esc(pc)}` : ""}</small>${extra}</div></div>`;
+    return `<div class="wk-r"><div class="k">${k}</div><div class="v">${esc(m.dish)}${tag(m.tags)}<small>${esc(m.detail)}${pc && m.primo !== "nessuno" ? `, ${esc(pc.toLowerCase())}` : ""}</small>${extra}</div></div>`;
   };
-  const days = days7.map((date) => {
-    const d = WEEK[date.getDay()], isT = iso(date) === iso(today());
+  const days = weekDays().map((date) => {
+    const w = WEEK[date.getDay()], isT = iso(date) === iso(today());
     const a = dinnerAdvice(date);
-    const mensaRow = a ? `<div class="row"><div class="k">Mensa</div><div class="v">${esc(a.m.piatti)}<small>Rebecca, a scuola${a.m.tipo ? ` · secondo: ${esc(KIND_LABEL[a.m.tipo])}` : ""}</small></div></div>` : "";
-    const swap = a?.conflict && a.alt ? `<span class="swapnote">Per equilibrare: ${esc(a.alt.dish.toLowerCase())}</span>` : "";
-    return `<section class="card day ${isT ? "today" : ""}">
-      <div class="day-name"><b>${d.day} <span class="dnum">${date.getDate()}</span></b>${isT ? `<span class="badge">Oggi</span>` : ""}</div>
-      ${mensaRow}${row("Pranzo", d.pranzo)}${row("Cena", d.cena, swap)}
+    const mensa = a && !a.m.missing ? `<div class="wk-r mensa"><div class="k">Mensa</div><div class="v">${esc(a.m.piatti)}<small>Rebecca a scuola${a.m.tipo ? `, secondo di ${esc(KIND_LABEL[a.m.tipo])}` : ""}</small></div></div>` : "";
+    const swap = a?.conflict && a.alt ? `<span class="swapline">Per equilibrare: ${esc(a.alt.dish.toLowerCase())}</span>` : "";
+    return `<section class="wk ${isT ? "today" : ""}">
+      <div class="wk-h"><b>${w.day}</b><span>${isT ? "Oggi" : date.toLocaleDateString("it-IT", { day: "numeric", month: "long" })}</span></div>
+      ${mensa}${row("Pranzo", w.pranzo)}${row("Cena", w.cena, swap)}
     </section>`;
   }).join("");
   return `${header("La settimana", "Menù a rotazione")}
-    <div class="summary">
-      <div><b>${count("pesce")}</b><span>pesce</span></div>
-      <div><b>${count("rossa")}</b><span>carne rossa</span></div>
-      <div><b>${count("uova")}</b><span>uova</span></div>
-      <div><b>${count("libero")}</b><span>pasto libero</span></div>
-    </div>
-    ${mensaFilled ? "" : `<section class="card mensa-hint"><b>🎒 Mensa di Rebecca</b><p>Quando colleghiamo il menù della scuola, qui vedrai cosa mangia a pranzo e come equilibrare la cena.</p></section>`}
+    <div class="tally"><div><b>${count("pesce")}</b><span>pesce</span></div><div><b>${count("rossa")}</b><span>carne rossa</span></div><div><b>${count("uova")}</b><span>uova</span></div><div><b>${count("libero")}</b><span>libero</span></div></div>
     ${days}`;
 }
 
 // ---------- Diario ----------
 function weightChart(points) {
   if (points.length < 2) return "";
-  const W = 320, H = 130, L = 34, R = 10, T = 12, B = 22;
+  const W = 340, H = 150, L = 8, R = 8, T = 14, B = 24;
   const ks = points.map((p) => p.kg);
-  let min = Math.min(...ks), max = Math.max(...ks);
-  if (max - min < 2) { const mid = (max + min) / 2; min = mid - 1; max = mid + 1; }
+  let min = Math.min(...ks) - 0.4, max = Math.max(...ks) + 0.4;
   const t0 = fromIso(points[0].day).getTime(), t1 = fromIso(points[points.length - 1].day).getTime();
   const x = (p) => L + ((fromIso(p.day).getTime() - t0) / Math.max(1, t1 - t0)) * (W - L - R);
   const y = (kg) => T + (1 - (kg - min) / (max - min)) * (H - T - B);
-  const path = points.map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)},${y(p.kg).toFixed(1)}`).join(" ");
-  const lab = (p) => fromIso(p.day).toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+  const line = points.map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)} ${y(p.kg).toFixed(1)}`).join(" ");
   const last = points[points.length - 1];
+  const area = `${line} L${x(last).toFixed(1)} ${H - B} L${x(points[0]).toFixed(1)} ${H - B} Z`;
+  const lab = (p) => fromIso(p.day).toLocaleDateString("it-IT", { day: "numeric", month: "short" });
   return `<svg class="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Andamento del peso">
-    <line x1="${L}" x2="${W - R}" y1="${y(max)}" y2="${y(max)}" class="grid"/><line x1="${L}" x2="${W - R}" y1="${y(min)}" y2="${y(min)}" class="grid"/>
-    <text x="${L - 6}" y="${y(max) + 4}" text-anchor="end">${nf(max, 1)}</text><text x="${L - 6}" y="${y(min) + 4}" text-anchor="end">${nf(min, 1)}</text>
-    <path d="${path}" class="line"/>
-    ${points.map((p) => `<circle cx="${x(p)}" cy="${y(p.kg)}" r="3.5" class="pt"/>`).join("")}
-    <circle cx="${x(last)}" cy="${y(last.kg)}" r="5.5" class="pt last"/>
-    <text x="${L}" y="${H - 4}">${lab(points[0])}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${lab(last)}</text>
+    <defs><linearGradient id="wfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--me);stop-opacity:.22"/><stop offset="1" style="stop-color:var(--me);stop-opacity:0"/></linearGradient></defs>
+    <path class="area" d="${area}"/><line class="grid" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <path class="ln" d="${line}"/>
+    ${points.map((p, i) => `<circle class="pt ${i === points.length - 1 ? "last" : ""}" cx="${x(p)}" cy="${y(p.kg)}" r="${i === points.length - 1 ? 6 : 4}"/>`).join("")}
+    <text x="${L}" y="${H - 6}">${lab(points[0])}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${lab(last)}</text>
   </svg>`;
 }
-
 function viewDiary() {
-  const person = S.state.profile;
-  const t = today(), ds = iso(t);
+  const person = S.state.profile, t = today(), ds = iso(t);
   const points = Object.values(S.state.weights).filter((w) => w.person === person).sort((a, b) => a.day.localeCompare(b.day));
   const last = points[points.length - 1], first = points[0];
   const todayW = S.state.weights[`${ds}|${person}`];
-  let trend = "Pesati una volta a settimana, stesso giorno, al mattino.";
+  let delta = "";
   if (points.length >= 2) {
     const diff = last.kg - first.kg;
     const since = fromIso(first.day).toLocaleDateString("it-IT", { day: "numeric", month: "long" });
-    trend = `${diff < 0 ? "−" : diff > 0 ? "+" : "±"}${nf(Math.abs(diff), 1)} kg dal ${since}`;
+    delta = `<span class="delta">${diff < 0 ? "−" : diff > 0 ? "+" : "±"}${nf(Math.abs(diff), 1)} kg dal ${since}</span>`;
   }
-  const weightCard = `
-  <section class="card">
-    <div class="wtop">
-      <div><h3>Peso</h3><small class="${points.length >= 2 && last.kg < first.kg ? "down" : ""}">${trend}</small></div>
-      <div class="kcal-num">${last ? `${nf(last.kg, 1)}<span>kg</span>` : `<span class="muted">–</span>`}</div>
-    </div>
+  const weightCard = `<section class="card">
+    ${last ? `<div class="bignum"><b>${nf(last.kg, 1)}</b><span>kg${last.day === ds ? " oggi" : ""}</span></div>${delta}` : `<div class="bignum"><b>–</b><span>kg</span></div><p class="sub">Pesati una volta a settimana, stesso giorno, al mattino.</p>`}
     ${weightChart(points)}
-    <form class="add" data-act="weight">
-      <input name="kg" type="text" inputmode="decimal" autocomplete="off" placeholder="Peso di oggi, es. 84,5" value="${todayW ? nf(todayW.kg, 1) : ""}" />
-      <button class="btn" type="submit">Salva</button>
-    </form>
+    <form class="wform" data-act="weight"><input name="kg" inputmode="decimal" autocomplete="off" placeholder="Peso di oggi, es. 84,5" aria-label="Peso di oggi" value="${todayW ? nf(todayW.kg, 1) : ""}"/><button class="btn" type="submit">Salva</button></form>
   </section>`;
 
-  // calorie: ultimi 7 giorni
   const last7 = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6));
   const vals = last7.map((d) => ({ d, ...dayKcal(iso(d), person) }));
-  const recDays = vals.filter((v) => v.n === 3);
-  const maxK = Math.max(2500, ...vals.map((v) => v.tot));
-  const bars = vals.map((v) => `
-    <div class="bar"><div class="col"><i style="height:${(v.tot / maxK) * 100}%" class="${v.n < 3 && v.n ? "partial" : ""}"></i></div>
-    <b>${v.n ? nf(v.tot / 1000, 1) : ""}</b><span>${v.d.toLocaleDateString("it-IT", { weekday: "narrow" }).toUpperCase()}</span></div>`).join("");
-  const avg = recDays.length ? Math.round(recDays.reduce((s, v) => s + v.tot, 0) / recDays.length / 10) * 10 : null;
-  const kcalCard = `
-  <section class="card">
-    <h3>Calorie, ultimi 7 giorni</h3>
-    <small class="muted">${avg ? `Media ≈ ${nf(avg)} kcal nei giorni con tutti e 3 i pasti segnati` : "Segna i tre pasti di un giorno per vedere la media"} · migliaia di kcal, stima</small>
-    <div class="bars">${bars}</div>
+  const full = vals.filter((v) => v.n === 3);
+  const avg = full.length ? Math.round(full.reduce((s, v) => s + v.tot, 0) / full.length / 10) * 10 : null;
+  const maxK = Math.max(2400, ...vals.map((v) => v.tot));
+  const kcalCard = `<section class="card">
+    ${avg ? `<div class="bignum"><b>${nf(avg)}</b><span>kcal al giorno, media stimata</span></div>` : `<h3 class="card-t">Calorie degli ultimi 7 giorni</h3>`}
+    <p class="sub">${avg ? "Ultimi 7 giorni, contando i giorni con tutti e tre i pasti segnati." : "Segna i tre pasti di un giorno per vedere la media."} In chiaro i giorni incompleti.</p>
+    <div class="bars">${vals.map((v) => `<div class="b"><em>${v.n ? nf(v.tot / 1000, 1) : ""}</em><i class="${v.n && v.n < 3 ? "part" : ""}" style="height:${v.n ? Math.max(6, (v.tot / maxK) * 100) : 0}px"></i><span>${v.d.toLocaleDateString("it-IT", { weekday: "narrow" }).toUpperCase()}</span></div>`).join("")}</div>
   </section>`;
 
-  // diario
   const entries = [];
   for (let i = 0; i < 30; i++) {
     const d = addDays(t, -i), dd = iso(d);
     const items = MEALS.map((m) => ({ m, e: getMeal(dd, person, m) })).filter((x) => x.e);
-    if (items.length) entries.push({ d, i, items });
+    if (items.length) entries.push({ d, i, items, k: dayKcal(dd, person) });
   }
-  const stLabel = Object.fromEntries(STATUSES.map((s) => [s.id, s.label]));
-  const diary = entries.length ? entries.map((x) => `
-    <button class="card dday" data-act="open-day" data-off="${-x.i}">
-      <div class="dday-h"><b>${x.i === 0 ? "Oggi" : x.i === 1 ? "Ieri" : cap(x.d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))}</b><span class="muted">${dayKcal(iso(x.d), person).n ? `≈ ${nf(dayKcal(iso(x.d), person).tot)} kcal` : ""}</span></div>
-      ${x.items.map(({ m, e }) => `<div class="dline"><span class="dm">${MEAL_LABEL[m]}</span><span class="dv">${e.status ? `<span class="pill ${e.status}">${esc(e.event || stLabel[e.status])}</span>` : ""}${e.note ? `<span class="dn">${esc(e.note)}</span>` : ""}</span></div>`).join("")}
-    </button>`).join("") : `<section class="card"><p class="muted" style="margin:0">Il diario si riempie da solo mentre segni i pasti e scrivi le note.</p></section>`;
-
-  return `${header("Diario", "Peso, calorie e pasti")}${weightCard}${kcalCard}<h2>Il diario</h2>${diary}`;
+  const diary = entries.length ? entries.map((x) => `<button class="entry" data-act="goto" data-off="${-x.i}" style="display:block;width:100%;text-align:left">
+      <div class="entry-h"><b>${x.i === 0 ? "Oggi" : x.i === 1 ? "Ieri" : cap(x.d.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" }))}</b><span>${x.k.n ? `circa ${nf(x.k.tot)} kcal` : ""}</span></div>
+      ${x.items.map(({ m, e }) => `<div class="entry-r"><i class="${e.status || ""}"></i><span class="m">${MEAL_LABEL[m]}</span><span class="n">${esc([e.event || (e.status ? STATUS_LABEL[e.status] : ""), e.note].filter(Boolean).join(": "))}</span></div>`).join("")}
+    </button>`).join("") : `<div class="empty-state">Il diario si riempie da solo mentre segni i pasti e scrivi cosa hai mangiato.</div>`;
+  return `${header("Diario", "Peso, calorie e pasti")}${weightCard}${kcalCard}<h2 class="section-t">I pasti</h2>${diary}`;
 }
 
 // ---------- Spesa ----------
@@ -410,85 +394,66 @@ function viewShopping() {
   const done = items.filter((i) => i.checked).length;
   const cats = [...new Set([...SHOPPING.map((g) => g.cat), ...items.map((i) => i.cat)])];
   const check = `<svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>`;
+  const split = (name) => { const k = name.lastIndexOf(", "); return k > 0 ? [name.slice(0, k), name.slice(k + 2)] : [name, ""]; };
   const groups = cats.map((c) => {
     const list = items.filter((i) => i.cat === c).sort((a, b) => (a.checked - b.checked) || (a.pos - b.pos));
     if (!list.length) return "";
-    return `<div class="cat"><h3>${esc(c)}</h3><div class="list">${list.map((i) => `
-      <div class="item ${i.checked ? "checked" : ""}" data-act="toggle" data-id="${i.id}" role="checkbox" aria-checked="${i.checked}" tabindex="0">
-        <span class="check">${check}</span><span class="name">${esc(i.name)}</span>
-        ${i.custom ? `<button class="x" data-act="remove" data-id="${i.id}" aria-label="Elimina">×</button>` : ""}
-      </div>`).join("")}</div></div>`;
+    return `<div class="grp"><div class="grp-h">${esc(c)}<span>${list.filter((i) => i.checked).length} di ${list.length}</span></div><div class="list">
+      ${list.map((i) => { const [n, q] = split(i.name); return `<div class="it ${i.checked ? "done" : ""}" data-act="toggle" data-id="${i.id}" role="checkbox" aria-checked="${i.checked}" tabindex="0"><span class="bx">${check}</span><span class="nm">${esc(n)}</span>${q ? `<span class="q">${esc(q)}</span>` : ""}${i.custom ? `<button class="x" data-act="remove" data-id="${i.id}" aria-label="Elimina">×</button>` : ""}</div>`; }).join("")}
+    </div></div>`;
   }).join("");
-  return `${header("La spesa", "Lidl ed Eurospin")}
-    <section class="card">
-      <h3>${done} di ${items.length} nel carrello</h3>
-      <div class="progress"><i style="width:${items.length ? (done / items.length) * 100 : 0}%"></i></div>
-      <small class="muted">Solo le cose in più per voi due: quelle dei bambini le sapete già.${S.cloud.enabled ? " La lista è condivisa." : ""}</small>
-    </section>
+  return `${header("La spesa", "Lidl ed Eurospin", { noWho: true })}
+    <section class="cart"><b>${done} di ${items.length}</b> <span>nel carrello${S.cloud.enabled ? ", lista condivisa" : ""}</span><div class="track"><i style="width:${items.length ? (done / items.length) * 100 : 0}%"></i></div></section>
+    <form class="add" data-act="add"><input name="name" placeholder="Aggiungi qualcosa" autocomplete="off" aria-label="Cosa aggiungere"/><select name="cat" aria-label="Reparto">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select><button class="btn" type="submit" aria-label="Aggiungi">+</button></form>
     ${groups}
-    <form class="add" data-act="add">
-      <input name="name" placeholder="Aggiungi qualcosa…" autocomplete="off" />
-      <select name="cat">${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
-      <button class="btn" type="submit" aria-label="Aggiungi">+</button>
-    </form>
     <button class="btn ${confirmReset ? "" : "ghost"} block" data-act="reset">${confirmReset ? "Tocca di nuovo per confermare" : "Nuova settimana: togli tutte le spunte"}</button>`;
 }
 
 // ---------- Consigli ----------
 function viewTips() {
+  const chev = `<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`;
   const syncLabel = !S.cloud.enabled ? "Dati salvati solo su questo telefono"
     : S.cloud.status === "online" ? "Sincronizzato con Supabase"
     : S.cloud.status === "offline" ? "Senza connessione: sincronizzo appena posso" : "Da collegare";
-  return `${header("Consigli", "Per i giorni veri")}
-    <div class="tips">${TIPS.map((t) => `<section class="card"><h3>${esc(t.title)}</h3><p>${esc(t.text)}</p></section>`).join("")}</div>
-    <h2>Le regole del piano</h2>
-    <section class="card" style="padding:4px 0"><ul class="rules">${RULES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></section>
-    <h2>Le porzioni</h2>
-    <section class="card">
-      <table class="port">
-        <tr><th></th><th>Vincenzo</th><th>Rosangela</th></tr>
-        <tr><td>Pasta o riso</td><td>${PORTIONS.vincenzo.pasta}</td><td>${PORTIONS.rosangela.pasta}</td></tr>
-        <tr><td>Pane</td><td>${PORTIONS.vincenzo.pane}</td><td>${PORTIONS.rosangela.pane}</td></tr>
-        <tr><td>Legumi secchi</td><td>${PORTIONS.vincenzo.legumi}</td><td>${PORTIONS.rosangela.legumi}</td></tr>
-        <tr><td>Patate</td><td>${PORTIONS.vincenzo.patata}</td><td>${PORTIONS.rosangela.patata}</td></tr>
-      </table>
-    </section>
-    <h2>Impostazioni</h2>
+  return `${header("Consigli", "Per i giorni veri", { noWho: true })}
+    ${TIPS.map((t, i) => `<div class="tip ${tipOpen === i ? "open" : ""}"><button data-act="tip" data-i="${i}" aria-expanded="${tipOpen === i}">${esc(t.title)}${chev}</button><p>${esc(t.text)}</p></div>`).join("")}
+    <h2 class="section-t">Il piano in breve</h2>
+    <section class="rules"><h3>Dott.ssa Falvo</h3><ul>${RULES.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></section>
+    <h2 class="section-t">Le porzioni</h2>
+    <section class="card"><table class="port">
+      <tr><th></th><th>Vincenzo</th><th>Rosangela</th></tr>
+      <tr><td>Pasta o riso</td><td>${PORTIONS.vincenzo.pasta}</td><td>${PORTIONS.rosangela.pasta}</td></tr>
+      <tr><td>Pane</td><td>${PORTIONS.vincenzo.pane}</td><td>${PORTIONS.rosangela.pane}</td></tr>
+      <tr><td>Legumi secchi</td><td>${PORTIONS.vincenzo.legumi}</td><td>${PORTIONS.rosangela.legumi}</td></tr>
+      <tr><td>Patate</td><td>${PORTIONS.vincenzo.patata}</td><td>${PORTIONS.rosangela.patata}</td></tr>
+    </table></section>
+    <h2 class="section-t">Impostazioni</h2>
     <section class="card">
       <div class="sync"><i class="${S.cloud.status}"></i>${syncLabel}</div>
-      ${S.cloud.user ? `<p class="muted" style="font-size:14px;margin:8px 0 0">Collegato come ${esc(S.cloud.user.email)}</p><button class="btn ghost block" data-act="logout">Esci</button>` : ""}
+      ${S.cloud.user ? `<p class="sub">Collegato come ${esc(S.cloud.user.email)}</p>` : ""}
       ${S.cloud.enabled && S.cloud.status !== "login" ? `<button class="btn ghost block" data-act="sync">Aggiorna adesso</button>` : ""}
+      ${S.cloud.user ? `<button class="btn ghost block" data-act="logout">Esci</button>` : ""}
     </section>
-    <p class="muted" style="text-align:center;font-size:12px;margin-top:20px">Basato sul piano della dott.ssa Laura Falvo, biologa nutrizionista. Le calorie sono stime indicative.</p>`;
+    <p class="foot">Basato sul piano della dott.ssa Laura Falvo, biologa nutrizionista. Le calorie sono stime indicative.</p>`;
 }
 
 function viewWelcome() {
-  return `<div class="welcome fade">
-    <div class="eyebrow">Benvenuti</div>
-    <h1>A tavola</h1>
-    <p>Il vostro piano, un tocco a pasto. Chi usa questo telefono?</p>
-    <div class="pick">${Object.entries(PEOPLE).map(([id, x]) => `
-      <button data-act="pick" data-p="${id}"><span class="avatar" style="background:${x.color}">${x.initial}</span>${x.name}</button>`).join("")}
-    </div>
-  </div>`;
+  return `<div class="welcome"><h1 class="title">A tavola</h1><p>Il vostro piano, un tocco a pasto. Chi usa questo telefono?</p>
+    <div class="pick">${Object.entries(PEOPLE).map(([id, x]) => `<button data-act="pick" data-p="${id}"><span class="avatar" style="background:${id === "vincenzo" ? "#3E6B48" : "#A23B5B"}">${x.initial}</span>${x.name}</button>`).join("")}</div></div>`;
 }
-
 function viewLogin() {
-  return `<div class="welcome fade">
-    <h1>A tavola</h1>
-    <p>Entra con l'email e la password che hai creato su Supabase.</p>
+  return `<div class="welcome"><h1 class="title">A tavola</h1><p>Entra con l'email e la password che hai creato su Supabase.</p>
     <form class="form" data-act="login">
       <input name="email" type="email" placeholder="Email" autocomplete="username" required />
       <input name="password" type="password" placeholder="Password" autocomplete="current-password" required />
       <div class="err" id="err"></div>
       <button class="btn" type="submit">Entra</button>
-    </form>
-  </div>`;
+    </form></div>`;
 }
 
 // ---------- render ----------
+let plateAnimated = false;
 function render() {
-  // non ridisegnare mentre si scrive una nota
   if (editing && document.activeElement?.tagName === "TEXTAREA") return;
   const p = S.state.profile;
   document.body.className = p || "";
@@ -498,11 +463,11 @@ function render() {
   if (!p) { $app.innerHTML = viewWelcome(); return; }
   const views = { oggi: viewToday, settimana: viewWeek, diario: viewDiary, spesa: viewShopping, consigli: viewTips };
   $app.innerHTML = views[tab]();
-  $tabbar.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $tabbar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  if (!plateAnimated && tab === "oggi") { $app.querySelector(".plate")?.classList.add("enter"); plateAnimated = true; }
 }
-
 function goTab(t) {
-  tab = t; confirmReset = false; editing = null;
+  tab = t; confirmReset = false; editing = null; openMeal = null;
   render();
   window.scrollTo({ top: 0 });
 }
@@ -520,22 +485,31 @@ $app.addEventListener("click", (e) => {
   if (!el) return;
   const act = el.dataset.act;
   const ds = iso(viewDate()), person = S.state.profile;
-  if (act === "who" || act === "pick") { editing = null; return S.setProfile(el.dataset.p); }
-  if (act === "meal") { if (navigator.vibrate) navigator.vibrate(8); return S.updateMeal(ds, person, el.dataset.meal, { status: el.dataset.s }); }
-  if (act === "event") return S.updateMeal(ds, person, el.dataset.meal, { status: "event", event: el.dataset.e });
+  if (act === "who" || act === "pick") { editing = null; openMeal = null; return S.setProfile(el.dataset.p); }
+  if (act === "open") { openMeal = el.dataset.meal; return render(); }
+  if (act === "meal") {
+    if (navigator.vibrate) navigator.vibrate(8);
+    const meal = el.dataset.meal;
+    const was = getMeal(ds, person, meal)?.status;
+    // dopo aver segnato, si apre il pasto successivo (tranne per "Evento", che chiede il tipo)
+    openMeal = el.dataset.s === "event" || was === el.dataset.s ? meal : null;
+    return S.updateMeal(ds, person, meal, { status: el.dataset.s });
+  }
+  if (act === "event") { openMeal = null; return S.updateMeal(ds, person, el.dataset.meal, { status: "event", event: el.dataset.e }); }
   if (act === "note-edit") {
-    editing = el.dataset.meal; render();
-    const ta = $app.querySelector(".note-form textarea");
+    editing = el.dataset.meal; openMeal = el.dataset.meal; render();
+    const ta = $app.querySelector(".note-edit textarea");
     if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     return;
   }
   if (act === "note-cancel") { editing = null; return render(); }
+  if (act === "swap") { return S.setSwap(ds, el.dataset.v || null); }
   if (act === "day") {
     const v = +el.dataset.d;
     dayOffset = v === 0 ? 0 : Math.min(0, Math.max(-30, dayOffset + v));
-    editing = null; render(); return window.scrollTo({ top: 0 });
+    editing = null; openMeal = null; render(); return window.scrollTo({ top: 0 });
   }
-  if (act === "open-day") { dayOffset = +el.dataset.off; return goTab("oggi"); }
+  if (act === "goto") { dayOffset = +el.dataset.off; editing = null; openMeal = null; if (tab !== "oggi") return goTab("oggi"); return render(); }
   if (act === "water") {
     const i = +el.dataset.i, cur = S.state.water[`${ds}|${person}`] || 0;
     return S.addWater(ds, person, (i + 1 === cur ? i : i + 1) - cur);
@@ -546,8 +520,13 @@ $app.addEventListener("click", (e) => {
     if (!confirmReset) { confirmReset = true; return render(); }
     confirmReset = false; return S.resetShopping();
   }
+  if (act === "tip") { const i = +el.dataset.i; tipOpen = tipOpen === i ? -1 : i; return render(); }
   if (act === "logout") return S.logout();
   if (act === "sync") return S.sync();
+});
+
+$app.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".it[data-act=toggle]")) { e.preventDefault(); S.toggleItem(e.target.dataset.id); }
 });
 
 $app.addEventListener("submit", async (e) => {
@@ -559,8 +538,7 @@ $app.addEventListener("submit", async (e) => {
     if (name) S.addItem(name, field("cat").value);
   }
   if (act === "note") {
-    const meal = f.dataset.meal;
-    const note = field("note").value.trim();
+    const meal = f.dataset.meal, note = field("note").value.trim();
     editing = null;
     document.activeElement?.blur();
     S.updateMeal(iso(viewDate()), S.state.profile, meal, { note });

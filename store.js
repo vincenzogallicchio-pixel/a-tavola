@@ -20,10 +20,10 @@ function load() {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
     if (s && s.meals) {
       Object.keys(s.meals).forEach((k) => (s.meals[k] = migrateMeal(s.meals[k])));
-      return { outbox: [], water: {}, weights: {}, mensa: {}, ...s };
+      return { outbox: [], water: {}, weights: {}, mensa: {}, swaps: {}, ...s };
     }
   } catch (e) {}
-  return { profile: null, meals: {}, water: {}, weights: {}, mensa: {}, shopping: defaultShopping(), outbox: [] };
+  return { profile: null, meals: {}, water: {}, weights: {}, mensa: {}, swaps: {}, shopping: defaultShopping(), outbox: [] };
 }
 
 export const state = load();
@@ -107,9 +107,13 @@ export async function sync() {
       cloud.client.from("weights").select("*"),
     ]);
     if (m.error || w.error || s.error) throw m.error || w.error || s.error;
-    const meals = {};
-    m.data.forEach((r) => (meals[r.id] = migrateMeal({ status: r.status || null, note: r.note || "", event: r.event || "" })));
+    const meals = {}, swaps = {};
+    m.data.forEach((r) => {
+      if (r.meal === "scambio") { if (r.note) swaps[r.day] = r.note; return; }
+      meals[r.id] = migrateMeal({ status: r.status || null, note: r.note || "", event: r.event || "" });
+    });
     state.meals = meals;
+    state.swaps = swaps;
     const water = {};
     w.data.forEach((r) => (water[r.id] = r.glasses));
     state.water = water;
@@ -232,4 +236,18 @@ export function fetchMensa(day) {
     })
     .catch(() => {})
     .finally(() => { mensaLoading[day] = false; });
+}
+
+// Scambio della cena deciso guardando la mensa. value: piatto scelto, "keep" o null.
+// Si salva nella tabella dei pasti come riga "famiglia", così lo vedono entrambi i telefoni.
+export function setSwap(day, value) {
+  const id = `${day}|famiglia|scambio`;
+  if (value) {
+    state.swaps[day] = value;
+    push("meals", { id, person: "famiglia", day, meal: "scambio", status: "", note: value, event: "" });
+  } else {
+    delete state.swaps[day];
+    push("meals", { id }, true);
+  }
+  persist();
 }
